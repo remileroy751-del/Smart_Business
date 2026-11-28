@@ -233,7 +233,7 @@ class MainActivity : ComponentActivity() {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(Store.products, key = { it.id }) { p ->
                 val low = p.stock <= p.min
-                Card(Modifier.fillMaxWidth(), onClick = { edit = p },
+                Card(onClick = { edit = p }, modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = if (low) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.padding(12.dp)) {
                         Text(p.name, fontWeight = FontWeight.Bold)
@@ -427,7 +427,7 @@ fun remind(ctx: Context, d: Debt, whatsapp: Boolean) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Plus", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         listOf("exp" to "💸 Dépenses", "stats" to "📊 Statistiques", "ai" to "🤖 Assistant IA", "backup" to "💾 Sauvegarde, export & restauration").forEach { (k, n) ->
-            Card(Modifier.fillMaxWidth(), onClick = { open(k) }) { Text(n, Modifier.padding(18.dp), fontSize = 17.sp) }
+            Card(onClick = { open(k) }, modifier = Modifier.fillMaxWidth()) { Text(n, Modifier.padding(18.dp), fontSize = 17.sp) }
         }
     }
 }
