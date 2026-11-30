@@ -1,107 +1,311 @@
 package com.smartbusiness.app
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 
 const val DAY = 86_400_000L
 
-data class Product(val id: Long, val name: String, val buy: Double, val sell: Double, val stock: Int, val min: Int)
-data class Sale(
-    val id: Long, val date: Long, val productId: Long, val product: String, val qty: Int,
-    val price: Double, val cost: Double, val customer: String, val phone: String, val paid: Double
-) {
+/** Traduction FR / EN */
+fun t(fr: String, en: String): String = if (Cfg.lang.value == "en") en else fr
+
+interface Rec { val id: Long; val upd: Long; val del: Boolean }
+data class Product(override val id: Long, val name: String, val buy: Double, val sell: Double, val stock0: Int, val min: Int, override val upd: Long = 0, override val del: Boolean = false) : Rec
+data class Item(val pid: Long, val name: String, val qty: Int, val price: Double, val cost: Double) {
     val total get() = qty * price
     val profit get() = qty * (price - cost)
 }
-data class Expense(val id: Long, val date: Long, val label: String, val amount: Double)
-data class Debt(
-    val id: Long, val date: Long, val customer: String, val phone: String,
-    val amount: Double, val paid: Double, val note: String, val saleId: Long = 0
-) { val rest get() = amount - paid }
+data class Sale(override val id: Long, val date: Long, val number: String, val customer: String, val phone: String, val items: List<Item>, val paid: Double, val by: String, override val upd: Long = 0, override val del: Boolean = false) : Rec {
+    val total get() = items.sumOf { it.total }
+    val profit get() = items.sumOf { it.profit }
+    val rest get() = total - paid
+}
+data class Expense(override val id: Long, val date: Long, val label: String, val amount: Double, override val upd: Long = 0, override val del: Boolean = false) : Rec
+data class Debt(override val id: Long, val date: Long, val customer: String, val phone: String, val amount: Double, val paid: Double, val note: String, val saleId: Long = 0, override val upd: Long = 0, override val del: Boolean = false) : Rec { val rest get() = amount - paid }
 
 fun money(v: Double): String = String.format(Locale.US, "%,.0f", v).replace(',', ' ') + " FCFA"
-fun dt(t: Long): String = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.FRANCE).format(Date(t))
+fun dt(t: Long): String = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(t))
 fun String.num(): Double? = replace(',', '.').trim().toDoubleOrNull()
 fun dayStart(t: Long): Long = Calendar.getInstance().apply {
     timeInMillis = t; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
 }.timeInMillis
 fun monthStart(t: Long): Long = Calendar.getInstance().apply { timeInMillis = dayStart(t); set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
+fun JSONArray.objs(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 
-private fun JSONArray.objs(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+// ---------- JSON ----------
+fun Product.j() = JSONObject().put("id", id).put("name", name).put("buy", buy).put("sell", sell).put("stock0", stock0).put("min", min).put("upd", upd).put("del", del)
+fun pj(j: JSONObject) = Product(j.getLong("id"), j.getString("name"), j.getDouble("buy"), j.getDouble("sell"), if (j.has("stock0")) j.getInt("stock0") else j.getInt("stock"), j.getInt("min"), j.optLong("upd"), j.optBoolean("del"))
+fun Expense.j() = JSONObject().put("id", id).put("date", date).put("label", label).put("amount", amount).put("upd", upd).put("del", del)
+fun ej(j: JSONObject) = Expense(j.getLong("id"), j.getLong("date"), j.getString("label"), j.getDouble("amount"), j.optLong("upd"), j.optBoolean("del"))
+fun Debt.j() = JSONObject().put("id", id).put("date", date).put("customer", customer).put("phone", phone).put("amount", amount).put("paid", paid).put("note", note).put("saleId", saleId).put("upd", upd).put("del", del)
+fun dj(j: JSONObject) = Debt(j.getLong("id"), j.getLong("date"), j.getString("customer"), j.optString("phone"), j.getDouble("amount"), j.getDouble("paid"), j.optString("note"), j.optLong("saleId"), j.optLong("upd"), j.optBoolean("del"))
+fun Sale.j() = JSONObject().put("id", id).put("date", date).put("number", number).put("customer", customer).put("phone", phone)
+    .put("items", JSONArray().also { a -> items.forEach { a.put(JSONObject().put("pid", it.pid).put("name", it.name).put("qty", it.qty).put("price", it.price).put("cost", it.cost)) } })
+    .put("paid", paid).put("by", by).put("upd", upd).put("del", del)
+fun sj(j: JSONObject): Sale {
+    val items = if (j.has("items")) j.getJSONArray("items").objs().map { Item(it.getLong("pid"), it.getString("name"), it.getInt("qty"), it.getDouble("price"), it.getDouble("cost")) }
+    else listOf(Item(j.getLong("pid"), j.getString("product"), j.getInt("qty"), j.getDouble("price"), j.getDouble("cost")))
+    return Sale(j.getLong("id"), j.getLong("date"), j.optString("number", "OLD-" + (j.getLong("id") % 100000)), j.optString("customer"), j.optString("phone"), items, j.getDouble("paid"), j.optString("by"), j.optLong("upd"), j.optBoolean("del"))
+}
 
-/** Toutes les données sont stockées localement dans un fichier JSON (filesDir/smart_business.json). */
+// ---------- Configuration, langue, licence ----------
+object Cfg {
+    private var sp: SharedPreferences? = null
+    val lang = mutableStateOf("fr")
+    val shop = mutableStateOf("")
+    val phone = mutableStateOf("")
+    val setup = mutableStateOf(false)
+    val cShop = mutableStateOf("")
+    val cPin = mutableStateOf("")
+    val auto = mutableStateOf(true)
+    val lastSync = mutableLongStateOf(0L)
+    val trialEnd = mutableLongStateOf(0L)
+    val licEnd = mutableLongStateOf(0L)
+    val logoVer = mutableIntStateOf(0)
+    var devId = ""
+    var fg = true
+    var lastSeq = 0L
+    var skew = 0L
+    var maxSeen = 0L
+    var statusAt = 0L
+
+    fun init(c: Context) {
+        if (sp != null) return
+        val p = c.applicationContext.getSharedPreferences("sb", Context.MODE_PRIVATE); sp = p
+        lang.value = p.getString("lang", "fr") ?: "fr"
+        shop.value = p.getString("shop", "") ?: ""
+        phone.value = p.getString("phone", "") ?: ""
+        setup.value = p.getBoolean("setup", false)
+        cShop.value = p.getString("cShop", "") ?: ""
+        cPin.value = p.getString("cPin", "") ?: ""
+        auto.value = p.getBoolean("auto", true)
+        lastSync.longValue = p.getLong("lastSync", 0)
+        lastSeq = p.getLong("lastSeq", 0); skew = p.getLong("skew", 0); maxSeen = p.getLong("maxSeen", 0); statusAt = p.getLong("statusAt", 0)
+        var first = p.getLong("first", 0)
+        if (first == 0L) { first = System.currentTimeMillis(); p.edit().putLong("first", first).apply() }
+        trialEnd.longValue = p.getLong("trialEnd", first + 7 * DAY)
+        licEnd.longValue = p.getLong("licEnd", 0)
+        var id = p.getString("devId", "") ?: ""
+        if (id.isBlank()) {
+            id = Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID) ?: ""
+            if (id.length < 8) id = UUID.randomUUID().toString()
+            p.edit().putString("devId", id).apply()
+        }
+        devId = id
+    }
+
+    fun save() {
+        val e = sp?.edit() ?: return
+        e.putString("lang", lang.value).putString("shop", shop.value).putString("phone", phone.value).putBoolean("setup", setup.value)
+            .putString("cShop", cShop.value).putString("cPin", cPin.value).putBoolean("auto", auto.value).putLong("lastSync", lastSync.longValue)
+            .putLong("lastSeq", lastSeq).putLong("skew", skew).putLong("maxSeen", maxSeen).putLong("statusAt", statusAt)
+            .putLong("trialEnd", trialEnd.longValue).putLong("licEnd", licEnd.longValue)
+        e.apply()
+    }
+
+    fun tag(): String = Integer.toString(((devId.hashCode().toLong() and 0x7fffffffL) % 1296).toInt(), 36).uppercase().padStart(2, '0')
+    fun who(): String = Build.MANUFACTURER.replaceFirstChar { it.uppercase() } + " " + Build.MODEL + " #" + tag()
+
+    /** Heure fiable : horloge du téléphone corrigée par le serveur, jamais en arrière. */
+    fun now(): Long {
+        val n = maxOf(System.currentTimeMillis() + skew, maxSeen)
+        if (n > maxSeen) { val big = n - maxSeen > 60_000; maxSeen = n; if (big) save() }
+        return n
+    }
+    fun active(): Boolean = now() < maxOf(trialEnd.longValue, licEnd.longValue)
+    fun licensed(): Boolean = licEnd.longValue > now()
+    fun daysLeft(end: Long): Int = ((end - now() + DAY - 1) / DAY).toInt().coerceAtLeast(0)
+}
+
+// ---------- Logo de la boutique ----------
+object Logo {
+    fun file(c: Context) = File(c.filesDir, "shop_logo.png")
+    fun save(c: Context, u: Uri): Boolean = runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        c.contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, o) }
+        var ss = 1
+        while (maxOf(o.outWidth, o.outHeight) / ss > 1024) ss *= 2
+        val o2 = BitmapFactory.Options().apply { inSampleSize = ss }
+        val b = c.contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, o2) }!!
+        val k = 512f / maxOf(b.width, b.height)
+        val sb = if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true) else b
+        FileOutputStream(file(c)).use { sb.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        true
+    }.getOrDefault(false)
+    fun remove(c: Context) { file(c).delete() }
+    fun has(c: Context) = file(c).exists()
+    fun bitmap(c: Context): Bitmap =
+        (if (file(c).exists()) BitmapFactory.decodeFile(file(c).path) else null) ?: BitmapFactory.decodeResource(c.resources, R.drawable.logo)
+}
+
+/** Données stockées localement (JSON) et synchronisables enregistrement par enregistrement. */
 object Store {
-    val products = mutableStateListOf<Product>()
-    val sales = mutableStateListOf<Sale>()
-    val expenses = mutableStateListOf<Expense>()
-    val debts = mutableStateListOf<Debt>()
-    val shop = mutableStateOf("Ma Boutique")
-    val shopPhone = mutableStateOf("")
+    private val _p = mutableStateListOf<Product>()
+    private val _s = mutableStateListOf<Sale>()
+    private val _e = mutableStateListOf<Expense>()
+    private val _d = mutableStateListOf<Debt>()
+    private val dirty = HashMap<String, Long>()
+    val products: List<Product> get() = _p.filter { !it.del }
+    val sales: List<Sale> get() = _s.filter { !it.del }.sortedByDescending { it.date }
+    val expenses: List<Expense> get() = _e.filter { !it.del }.sortedByDescending { it.date }
+    val debts: List<Debt> get() = _d.filter { !it.del }.sortedByDescending { it.date }
+    var onChange: (() -> Unit)? = null
     private var file: File? = null
-    private var counter = System.currentTimeMillis()
+    private var lastTick = 0L
+    private var idc = 0
+    private val idOff = Random().nextInt(1000)
+    private val soldMap = derivedStateOf {
+        val m = HashMap<Long, Int>()
+        _s.forEach { s -> if (!s.del) s.items.forEach { m[it.pid] = (m[it.pid] ?: 0) + it.qty } }
+        m
+    }
+
+    /** Le stock est calculé : stock initial - quantités vendues (donc sûr en multi-téléphones). */
+    fun sold(p: Product): Int = soldMap.value[p.id] ?: 0
+    fun stockOf(p: Product): Int = p.stock0 - sold(p)
+
+    @Synchronized fun id(): Long { idc++; return System.currentTimeMillis() * 1000 + (idc + idOff) % 1000 }
+    @Synchronized private fun tick(): Long { lastTick = maxOf(System.currentTimeMillis(), lastTick + 1); return lastTick }
 
     fun init(c: Context) {
         if (file != null) return
         file = File(c.filesDir, "smart_business.json")
-        file?.takeIf { it.exists() }?.let { f -> runCatching { restore(f.readText()) } }
+        file?.takeIf { it.exists() }?.let { f -> runCatching { load(f.readText()) } }
+        lastTick = maxOf(lastTick, _p.maxOfOrNull { it.upd } ?: 0L, _s.maxOfOrNull { it.upd } ?: 0L)
     }
 
-    @Synchronized fun id(): Long { counter += 1; return counter }
-    fun save() { runCatching { file?.writeText(toJson()) } }
+    @Synchronized fun save() { runCatching { file?.writeText(toJson(true)) } }
+    private fun done() { save(); onChange?.invoke() }
 
-    fun toJson(): String {
-        val o = JSONObject()
-        o.put("app", "SmartBusiness").put("version", 1).put("exported", dt(System.currentTimeMillis()))
-            .put("shop", shop.value).put("phone", shopPhone.value)
-        o.put("products", JSONArray().also { a -> products.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("buy", it.buy).put("sell", it.sell).put("stock", it.stock).put("min", it.min)) } })
-        o.put("sales", JSONArray().also { a -> sales.forEach { a.put(JSONObject().put("id", it.id).put("date", it.date).put("pid", it.productId).put("product", it.product).put("qty", it.qty).put("price", it.price).put("cost", it.cost).put("customer", it.customer).put("phone", it.phone).put("paid", it.paid)) } })
-        o.put("expenses", JSONArray().also { a -> expenses.forEach { a.put(JSONObject().put("id", it.id).put("date", it.date).put("label", it.label).put("amount", it.amount)) } })
-        o.put("debts", JSONArray().also { a -> debts.forEach { a.put(JSONObject().put("id", it.id).put("date", it.date).put("customer", it.customer).put("phone", it.phone).put("amount", it.amount).put("paid", it.paid).put("note", it.note).put("saleId", it.saleId)) } })
+    fun toJson(all: Boolean = false): String {
+        val o = JSONObject().put("app", "SmartBusiness").put("version", 2).put("exported", dt(System.currentTimeMillis()))
+            .put("shop", Cfg.shop.value).put("phone", Cfg.phone.value)
+        fun <T : Rec> arr(l: List<T>, f: (T) -> JSONObject) = JSONArray().also { a -> l.filter { all || !it.del }.forEach { a.put(f(it)) } }
+        o.put("products", arr(_p.toList()) { it.j() }); o.put("sales", arr(_s.toList()) { it.j() })
+        o.put("expenses", arr(_e.toList()) { it.j() }); o.put("debts", arr(_d.toList()) { it.j() })
+        if (all) o.put("dirty", JSONObject().also { d -> dirty.forEach { (k, v) -> d.put(k, v) } })
         return o.toString(2)
     }
 
-    /** Remplace toutes les données par celles d'une sauvegarde. Lève une exception si le fichier est invalide. */
-    fun restore(s: String) {
+    /** Charge un JSON. imported=true : sauvegarde fichier -> remplace tout et marque tout à synchroniser. */
+    @Synchronized fun load(s: String, imported: Boolean = false) {
         val o = JSONObject(s)
-        require(o.optString("app") == "SmartBusiness") { "Fichier invalide" }
-        val np = (o.optJSONArray("products") ?: JSONArray()).objs().map { Product(it.getLong("id"), it.getString("name"), it.getDouble("buy"), it.getDouble("sell"), it.getInt("stock"), it.getInt("min")) }
-        val ns = (o.optJSONArray("sales") ?: JSONArray()).objs().map { Sale(it.getLong("id"), it.getLong("date"), it.getLong("pid"), it.getString("product"), it.getInt("qty"), it.getDouble("price"), it.getDouble("cost"), it.optString("customer"), it.optString("phone"), it.getDouble("paid")) }
-        val ne = (o.optJSONArray("expenses") ?: JSONArray()).objs().map { Expense(it.getLong("id"), it.getLong("date"), it.getString("label"), it.getDouble("amount")) }
-        val nd = (o.optJSONArray("debts") ?: JSONArray()).objs().map { Debt(it.getLong("id"), it.getLong("date"), it.getString("customer"), it.optString("phone"), it.getDouble("amount"), it.getDouble("paid"), it.optString("note"), it.optLong("saleId")) }
-        products.clear(); products.addAll(np)
-        sales.clear(); sales.addAll(ns)
-        expenses.clear(); expenses.addAll(ne)
-        debts.clear(); debts.addAll(nd)
-        shop.value = o.optString("shop", "Ma Boutique"); shopPhone.value = o.optString("phone", "")
-        counter = maxOf(counter, System.currentTimeMillis())
+        require(o.optString("app") == "SmartBusiness") { "invalid" }
+        val v = o.optInt("version", 1)
+        var np = (o.optJSONArray("products") ?: JSONArray()).objs().map { pj(it) }
+        var ns = (o.optJSONArray("sales") ?: JSONArray()).objs().map { sj(it) }
+        var ne = (o.optJSONArray("expenses") ?: JSONArray()).objs().map { ej(it) }
+        var nd = (o.optJSONArray("debts") ?: JSONArray()).objs().map { dj(it) }
+        if (v < 2) np = np.map { p -> p.copy(stock0 = p.stock0 + ns.sumOf { sl -> sl.items.filter { it.pid == p.id }.sumOf { it.qty } }) }
+        if (imported) {
+            val t0 = tick()
+            val gp = _p.filter { x -> !x.del && np.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
+            val gs = _s.filter { x -> !x.del && ns.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
+            val ge = _e.filter { x -> !x.del && ne.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
+            val gd = _d.filter { x -> !x.del && nd.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
+            np = np.map { it.copy(upd = t0, del = false) } + gp
+            ns = ns.map { it.copy(upd = t0, del = false) } + gs
+            ne = ne.map { it.copy(upd = t0, del = false) } + ge
+            nd = nd.map { it.copy(upd = t0, del = false) } + gd
+            o.optString("shop").takeIf { it.isNotBlank() }?.let { Cfg.shop.value = it }
+            Cfg.phone.value = o.optString("phone", Cfg.phone.value); Cfg.save()
+        }
+        _p.clear(); _p.addAll(np); _s.clear(); _s.addAll(ns); _e.clear(); _e.addAll(ne); _d.clear(); _d.addAll(nd)
+        dirty.clear()
+        if (imported) markAll() else o.optJSONObject("dirty")?.let { d -> d.keys().forEach { k -> dirty[k] = d.getLong(k) } }
+        lastTick = maxOf(lastTick, np.maxOfOrNull { it.upd } ?: 0L, ns.maxOfOrNull { it.upd } ?: 0L)
+        if (imported) done() else save()
+    }
+
+    @Synchronized fun markAll() {
+        _p.forEach { dirty["p:${it.id}"] = it.upd }; _s.forEach { dirty["s:${it.id}"] = it.upd }
+        _e.forEach { dirty["e:${it.id}"] = it.upd }; _d.forEach { dirty["d:${it.id}"] = it.upd }
+    }
+
+    private fun <T : Rec> put(l: MutableList<T>, n: T, k: String) {
+        val i = l.indexOfFirst { it.id == n.id }
+        if (i < 0) l.add(n) else l[i] = n
+        dirty["$k:${n.id}"] = n.upd
+    }
+
+    @Synchronized fun saveProduct(p: Product) { put(_p, p.copy(upd = tick()), "p"); done() }
+    @Synchronized fun deleteProduct(p: Product) { put(_p, p.copy(del = true, upd = tick()), "p"); done() }
+    @Synchronized fun saveExpense(e: Expense) { put(_e, e.copy(upd = tick()), "e"); done() }
+    @Synchronized fun deleteExpense(e: Expense) { put(_e, e.copy(del = true, upd = tick()), "e"); done() }
+    @Synchronized fun saveDebt(d: Debt) { put(_d, d.copy(upd = tick()), "d"); done() }
+    @Synchronized fun deleteDebt(d: Debt) { put(_d, d.copy(del = true, upd = tick()), "d"); done() }
+    fun payDebt(d: Debt, a: Double) = saveDebt(d.copy(paid = d.paid + a))
+
+    @Synchronized fun nextNumber(now: Long): String {
+        val prefix = SimpleDateFormat("yyMMdd", Locale.US).format(Date(now)) + "-" + Cfg.tag()
+        val n = _s.count { it.number.startsWith("F$prefix-") } + 1
+        return "F$prefix-" + n.toString().padStart(3, '0')
+    }
+
+    @Synchronized fun addSale(items: List<Item>, cust: String, phone: String, paid: Double): Sale {
+        val now = System.currentTimeMillis()
+        val s = Sale(id(), now, nextNumber(now), cust, phone, items, paid, Cfg.who(), tick())
+        put(_s, s, "s")
+        if (s.rest > 0.001) put(_d, Debt(id(), now, cust, phone, s.total, paid, t("Facture ", "Invoice ") + s.number, s.id, tick()), "d")
+        done(); return s
+    }
+
+    @Synchronized fun deleteSale(s: Sale) {
+        put(_s, s.copy(del = true, upd = tick()), "s")
+        _d.filter { it.saleId == s.id && !it.del }.forEach { put(_d, it.copy(del = true, upd = tick()), "d") }
+        done()
+    }
+
+    // ----- synchronisation -----
+    @Synchronized fun pending(): List<JSONObject> {
+        fun rec(k: String, r: Rec, d: JSONObject) = JSONObject().put("key", "$k:${r.id}").put("kind", k).put("id", r.id).put("upd", r.upd).put("del", r.del).put("data", d)
+        val out = ArrayList<JSONObject>()
+        _p.filter { dirty.containsKey("p:${it.id}") }.forEach { out.add(rec("p", it, it.j())) }
+        _s.filter { dirty.containsKey("s:${it.id}") }.forEach { out.add(rec("s", it, it.j())) }
+        _e.filter { dirty.containsKey("e:${it.id}") }.forEach { out.add(rec("e", it, it.j())) }
+        _d.filter { dirty.containsKey("d:${it.id}") }.forEach { out.add(rec("d", it, it.j())) }
+        return out
+    }
+
+    @Synchronized fun ack(recs: List<JSONObject>) {
+        recs.forEach { r -> val k = r.getString("key"); if (dirty[k] == r.getLong("upd")) dirty.remove(k) }
         save()
     }
 
-    fun addSale(p: Product, qty: Int, price: Double, cust: String, phone: String, paid: Double): Sale {
-        val s = Sale(id(), System.currentTimeMillis(), p.id, p.name, qty, price, p.buy, cust, phone, paid)
-        val i = products.indexOfFirst { it.id == p.id }
-        if (i >= 0) products[i] = products[i].copy(stock = products[i].stock - qty)
-        sales.add(0, s)
-        if (paid < s.total - 0.001) debts.add(0, Debt(id(), s.date, cust, phone, s.total, paid, "Vente : ${p.name} x$qty", s.id))
-        save(); return s
+    private fun <T : Rec> mergeIn(l: MutableList<T>, n: T, k: String): Int {
+        val i = l.indexOfFirst { it.id == n.id }
+        return if (i < 0) { l.add(n); 1 } else if (n.upd > l[i].upd) { l[i] = n; dirty.remove("$k:${n.id}"); 2 } else 0
     }
 
-    fun deleteSale(s: Sale) {
-        val i = products.indexOfFirst { it.id == s.productId }
-        if (i >= 0) products[i] = products[i].copy(stock = products[i].stock + s.qty)
-        debts.removeAll { it.saleId == s.id }
-        sales.remove(s); save()
-    }
-
-    fun payDebt(d: Debt, amount: Double) {
-        val i = debts.indexOfFirst { it.id == d.id }
-        if (i >= 0) debts[i] = debts[i].copy(paid = debts[i].paid + amount)
+    /** Applique les enregistrements reçus du cloud. Retourne (nb de nouvelles ventes d'autres téléphones, montant). */
+    @Synchronized fun applyRemote(arr: JSONArray): Pair<Int, Double> {
+        var n = 0; var tot = 0.0
+        for (r in arr.objs()) {
+            val d = r.getJSONObject("data")
+            when (r.getString("kind")) {
+                "p" -> mergeIn(_p, pj(d), "p")
+                "e" -> mergeIn(_e, ej(d), "e")
+                "d" -> mergeIn(_d, dj(d), "d")
+                "s" -> { val s = sj(d); if (mergeIn(_s, s, "s") == 1 && !s.del && s.by != Cfg.who()) { n++; tot += s.total } }
+            }
+            lastTick = maxOf(lastTick, d.optLong("upd"))
+        }
         save()
+        return n to tot
     }
 }

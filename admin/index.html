@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>SmartBusiness – Administration</title>
+<style>
+:root{--bg:#f2f5fa;--card:#fff;--tx:#1b2430;--mut:#6b7788;--pri:#1565c0;--pri2:#0d47a1;--ok:#2e7d32;--bad:#c62828;--warn:#ef6c00;--bd:#dde3ee;--in:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0f141b;--card:#18202b;--tx:#e8edf4;--mut:#93a1b3;--bd:#2a3545;--in:#10161e;--pri:#4a90e2;--pri2:#2f6fbf}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:linear-gradient(135deg,#0d47a1,#1565c0);color:#fff;padding:14px 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;flex:1}
+header small{opacity:.85}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px}
+.stat b{display:block;font-size:26px;color:var(--pri)}
+.stat span{color:var(--mut);font-size:13px}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 4px}
+input,select{width:100%;padding:10px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--in);color:var(--tx);font-size:15px}
+button{border:0;border-radius:10px;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;background:var(--pri);color:#fff}
+button:hover{background:var(--pri2)}
+button.sec{background:transparent;color:var(--pri);border:1px solid var(--bd)}
+button.del{background:transparent;color:var(--bad);border:1px solid var(--bd);padding:5px 10px}
+button.cp{background:transparent;color:var(--pri);border:1px solid var(--bd);padding:5px 10px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.row>div{flex:1;min-width:140px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--bd);white-space:nowrap}
+th{color:var(--mut);font-weight:600;font-size:12px;text-transform:uppercase}
+code.k{font-family:ui-monospace,Consolas,monospace;font-size:17px;font-weight:700;letter-spacing:2px}
+.b{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.b.ok{background:#e8f5e9;color:var(--ok)}.b.no{background:#fff3e0;color:var(--warn)}.b.x{background:#ffebee;color:var(--bad)}
+@media(prefers-color-scheme:dark){.b.ok{background:#1b3a20}.b.no{background:#3a2a14}.b.x{background:#3a1b1b}}
+.msg{margin-top:10px;font-size:14px}.err{color:var(--bad)}.good{color:var(--ok)}
+.hide{display:none}
+.gen{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.gen code{background:var(--bg);border:1px solid var(--bd);padding:6px 12px;border-radius:8px}
+.tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.tabs button{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+.tabs button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+</style>
+</head>
+<body>
+<header>
+  <h1>🛒 SmartBusiness – Administration</h1>
+  <small id="who"></small>
+  <button class="sec hide" id="out" style="color:#fff;border-color:#ffffff66">Déconnexion</button>
+</header>
+<main>
+
+<section id="login" class="card" style="max-width:420px;margin:40px auto">
+  <h2>Connexion administrateur</h2>
+  <label for="em">E-mail</label><input id="em" type="email" autocomplete="username" placeholder="admin@exemple.com">
+  <label for="pw">Mot de passe</label><input id="pw" type="password" autocomplete="current-password">
+  <p><button id="go" style="width:100%">Se connecter</button></p>
+  <div id="lm" class="msg err"></div>
+</section>
+
+<section id="app" class="hide">
+  <div class="grid" id="sum"></div>
+  <div style="height:16px"></div>
+
+  <div class="card">
+    <h2>➕ Générer des codes d'activation</h2>
+    <div class="row">
+      <div><label for="n">Nombre de codes</label><input id="n" type="number" min="1" max="500" value="10"></div>
+      <div><label for="d">Validité (jours)</label><input id="d" type="number" min="1" max="3650" value="30"></div>
+      <div><label for="nt">Note (facultatif)</label><input id="nt" placeholder="ex : Lot décembre"></div>
+      <div style="flex:0"><button id="gen">Générer</button></div>
+    </div>
+    <div id="gm" class="msg"></div>
+    <div id="gout" class="gen"></div>
+    <div id="gact" class="hide" style="margin-top:10px"><button class="sec" id="cpnew">📋 Copier ces codes</button></div>
+  </div>
+
+  <div class="tabs">
+    <button id="t1" class="on">🔑 Codes</button>
+    <button id="t2">🏪 Boutiques</button>
+  </div>
+
+  <div class="card" id="p1">
+    <div class="row" style="margin-bottom:10px">
+      <div><label for="f">Filtre</label>
+        <select id="f"><option value="all">Tous</option><option value="free">Non utilisés</option><option value="used">Utilisés</option></select></div>
+      <div><label for="q">Recherche</label><input id="q" placeholder="code, note, boutique…"></div>
+      <div style="flex:0"><button class="sec" id="cpfree">📋 Copier les non utilisés</button></div>
+      <div style="flex:0"><button class="sec" id="rf">🔄</button></div>
+    </div>
+    <div class="tw"><table><thead><tr><th>Code</th><th>Statut</th><th>Validité</th><th>Créé le</th><th>Utilisé le</th><th>Boutique</th><th>Note</th><th></th></tr></thead><tbody id="kb"></tbody></table></div>
+  </div>
+
+  <div class="card hide" id="p2">
+    <div class="tw"><table><thead><tr><th>ID</th><th>Boutique</th><th>Téléphones</th><th>Licence jusqu'au</th><th>Créée le</th><th>Dernière synchro</th></tr></thead><tbody id="sb"></tbody></table></div>
+  </div>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const SB_URL="https://whccyyrapcynudaobomh.supabase.co";
+const SB_KEY="sb_publishable_wr9W5Hc88PIivExikcS9mg_nwFab924";
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const $=id=>document.getElementById(id);
+const fmt=d=>d?new Date(d).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}):'—';
+const fmtD=d=>d?new Date(d).toLocaleDateString('fr-FR'):'—';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let KEYS=[];
+
+async function boot(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){show(false);return}
+  const {data:ok}=await sb.rpc('admin_is_admin');
+  if(!ok){await sb.auth.signOut();$('lm').textContent="Ce compte n'est pas administrateur.";show(false);return}
+  $('who').textContent=session.user.email;show(true);load();
+}
+function show(a){$('login').classList.toggle('hide',a);$('app').classList.toggle('hide',!a);$('out').classList.toggle('hide',!a)}
+
+$('go').onclick=async()=>{
+  $('lm').textContent='';
+  const {error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});
+  if(error){$('lm').textContent='Connexion refusée : '+error.message;return}
+  boot();
+};
+$('pw').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click()});
+$('out').onclick=async()=>{await sb.auth.signOut();show(false)};
+
+async function load(){
+  const [k,s,m]=await Promise.all([sb.rpc('admin_list_keys'),sb.rpc('admin_list_shops'),sb.rpc('admin_summary')]);
+  KEYS=k.data||[];
+  const S=m.data||{};
+  $('sum').innerHTML=[['Boutiques',S.shops],['Licences actives',S.shops_active],['Téléphones',S.devices],['Codes disponibles',S.keys_unused],['Codes utilisés',S.keys_used]]
+    .map(([a,b])=>`<div class="stat"><b>${b??0}</b><span>${a}</span></div>`).join('');
+  renderKeys();
+  $('sb').innerHTML=(s.data||[]).map(r=>{
+    const act=r.license_until&&new Date(r.license_until)>new Date();
+    return `<tr><td><code>${esc(r.shop_id)}</code></td><td>${esc(r.name)||'—'}</td><td>${r.devices}/3</td>
+    <td>${act?'<span class="b ok">'+fmtD(r.license_until)+'</span>':(r.license_until?'<span class="b x">expirée '+fmtD(r.license_until)+'</span>':'<span class="b no">essai / aucune</span>')}</td>
+    <td>${fmt(r.created_at)}</td><td>${fmt(r.last_sync)}</td></tr>`}).join('')||'<tr><td colspan="6">Aucune boutique cloud.</td></tr>';
+}
+
+function renderKeys(){
+  const f=$('f').value,q=$('q').value.toLowerCase();
+  const rows=KEYS.filter(k=>(f==='all'||(f==='free'?!k.used_at:!!k.used_at))&&(!q||[k.key,k.note,k.used_by_shop].join(' ').toLowerCase().includes(q)));
+  $('kb').innerHTML=rows.map(k=>`<tr>
+    <td><code class="k">${esc(k.key)}</code></td>
+    <td>${k.used_at?'<span class="b x">utilisé</span>':'<span class="b ok">disponible</span>'}</td>
+    <td>${k.days} j</td><td>${fmt(k.created_at)}</td><td>${fmt(k.used_at)}</td>
+    <td>${esc(k.used_by_shop)||'—'}</td><td>${esc(k.note)||''}</td>
+    <td><button class="cp" data-c="${esc(k.key)}">Copier</button> ${k.used_at?'':`<button class="del" data-d="${esc(k.key)}">Suppr.</button>`}</td></tr>`).join('')||'<tr><td colspan="8">Aucun code.</td></tr>';
+}
+$('f').onchange=renderKeys;$('q').oninput=renderKeys;$('rf').onclick=load;
+$('kb').onclick=async e=>{
+  const c=e.target.dataset.c,d=e.target.dataset.d;
+  if(c){await navigator.clipboard.writeText(c);e.target.textContent='✓'}
+  if(d&&confirm('Supprimer le code '+d+' ?')){const {error}=await sb.rpc('admin_delete_key',{p_key:d});if(error)alert(error.message);load()}
+};
+$('cpfree').onclick=async()=>{const t=KEYS.filter(k=>!k.used_at).map(k=>k.key).join('\n');await navigator.clipboard.writeText(t);alert(t?'Codes non utilisés copiés.':'Aucun code disponible.')};
+
+let LAST=[];
+$('gen').onclick=async()=>{
+  $('gm').className='msg';$('gm').textContent='Génération…';
+  const {data,error}=await sb.rpc('admin_generate_keys',{p_count:+$('n').value||1,p_days:+$('d').value||30,p_note:$('nt').value.trim()||null});
+  if(error){$('gm').className='msg err';$('gm').textContent=error.message;return}
+  LAST=data.map(k=>k.key);
+  $('gm').className='msg good';$('gm').textContent=LAST.length+' code(s) créé(s) et enregistré(s) dans Supabase.';
+  $('gout').innerHTML=LAST.map(k=>`<code class="k">${esc(k)}</code>`).join('');
+  $('gact').classList.remove('hide');load();
+};
+$('cpnew').onclick=async()=>{await navigator.clipboard.writeText(LAST.join('\n'));$('cpnew').textContent='✓ Copié'};
+
+function tab(n){$('p1').classList.toggle('hide',n!==1);$('p2').classList.toggle('hide',n!==2);$('t1').classList.toggle('on',n===1);$('t2').classList.toggle('on',n===2)}
+$('t1').onclick=()=>tab(1);$('t2').onclick=()=>tab(2);
+sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT')show(false)});
+boot();
+</script>
+</body>
+</html>

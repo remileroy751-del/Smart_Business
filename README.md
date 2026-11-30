@@ -1,9 +1,12 @@
-# Smart Business
-Application Android (Kotlin + Jetpack Compose) de gestion pour commerçants.
+# Smart Business v2
 
-## Compilation automatique
-1. Créez un dépôt GitHub et poussez tout ce dossier (`git push`).
-2. L'action **Build Smart Business APK** démarre toute seule à chaque push.
-3. Récupérez `SmartBusiness.apk` dans l'onglet **Actions → (dernier run) → Artifacts**, ou dans **Releases**.
+Application Android (Kotlin + Jetpack Compose) – FR/EN, multi-produits, cloud Supabase, licence SaaS.
 
-Aucune configuration supplémentaire : le workflow installe JDK 17, le SDK Android et Gradle 8.9.
+## 1. Supabase (une seule fois)
+1. SQL Editor → coller `supabase/setup.sql` → Run.
+2. Authentication → Users → Add user : `tyros.petros@gmail.com` + mot de passe (Auto Confirm).
+3. (Recommandé) Authentication → Providers → Email → désactiver « Allow new users to sign up ».
+
+## 2. GitHub
+- Poussez tout le projet : l'APK se compile automatiquement (Actions → Artifacts / Releases).
+- Page admin : Settings → Pages → Source = **GitHub Actions**. L'URL sera `https://<compte>.github.io/<depot>/`.
