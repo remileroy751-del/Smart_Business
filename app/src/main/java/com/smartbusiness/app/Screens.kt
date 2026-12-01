@@ -111,26 +111,22 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
             }
         }
     }
-    if (dlg) SaleDialog({ dlg = false }) { created = it }
+    if (dlg) SaleDialog({ dlg = false }, { created = it })
     del?.let { s -> Confirm(t("Annuler cette facture ? Le stock sera remis.", "Cancel this invoice? Stock will be restored."), { Store.deleteSale(s); del = null }, { del = null }) }
-    created?.let { s ->
-        AlertDialog(onDismissRequest = { created = null },
-            title = { Text(t("Facture créée ✅", "Invoice created ✅")) },
-            text = { Text("N° ${s.number}\n${money(s.total)}") },
-            confirmButton = { Button(onClick = { sendSale(ctx, s, true, s.phone.isNotBlank()); created = null }) { Text(if (s.phone.isNotBlank()) t("Envoyer (WhatsApp)", "Send (WhatsApp)") else t("Envoyer le PDF", "Send PDF")) } },
-            dismissButton = { TextButton(onClick = { created = null }) { Text(t("Fermer", "Close")) } })
-    }
+    created?.let { s -> InvoiceCreatedDialog(s) { created = null } }
 }
 
-@Composable fun SaleDialog(close: () -> Unit, created: (Sale) -> Unit) {
+@Composable fun SaleDialog(close: () -> Unit, created: (Sale) -> Unit, preName: String = "", prePhone: String = "") {
     val ctx = LocalContext.current
     val cart = remember { mutableStateListOf<Item>() }
     var p by remember { mutableStateOf(Store.products.first()) }
     var menu by remember { mutableStateOf(false) }
+    var cmenu by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf(false) }
     var qty by remember { mutableStateOf("1") }
     var price by remember { mutableStateOf(p.sell.toLong().toString()) }
-    var cust by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
+    var cust by remember { mutableStateOf(preName) }
+    var phone by remember { mutableStateOf(prePhone) }
     var paid by remember { mutableStateOf("") }
     fun add() {
         val q = qty.toIntOrNull() ?: 0; val pr = price.num() ?: -1.0
@@ -143,7 +139,7 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
         if (cart.isEmpty()) { toast(ctx, t("Ajoutez au moins un produit", "Add at least one product")); return }
         val tot = cart.sumOf { it.total }
         val pd = if (paid.isBlank()) tot else (paid.num() ?: tot).coerceIn(0.0, tot)
-        if (pd < tot - 0.001 && cust.isBlank()) { toast(ctx, t("Nom du client requis pour une vente à crédit", "Customer name required for credit sales")); return }
+        if (pd < tot - 0.001 && cust.isBlank() && phone.isBlank()) { toast(ctx, t("Nom ou numéro du client requis pour une vente à crédit", "Customer name or number required for credit sales")); return }
         val s = Store.addSale(cart.toList(), cust.trim(), phone.trim(), pd)
         close(); created(s)
     }
@@ -168,18 +164,30 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
             }
         }
         Text("Total : ${money(cart.sumOf { it.total })}", fontWeight = FontWeight.Bold, color = Blue)
+        if (Store.customers.isNotEmpty()) Box {
+            OutlinedButton(onClick = { cmenu = true }, Modifier.fillMaxWidth()) { Text("👤 " + t("Choisir un client enregistré", "Pick a saved customer")) }
+            DropdownMenu(expanded = cmenu, onDismissRequest = { cmenu = false }) {
+                Store.customers.forEach { c ->
+                    DropdownMenuItem(text = { Text(c.name + if (c.phone.isNotBlank()) " · ${c.phone}" else "") }, onClick = { cust = c.name; phone = c.phone; cmenu = false })
+                }
+            }
+        }
         F(t("Nom du client", "Customer name"), cust, { cust = it })
-        F(t("Téléphone client (ex: 22890000000)", "Customer phone (e.g. 22890000000)"), phone, { phone = it })
+        OutlinedButton(onClick = { picker = true }, Modifier.fillMaxWidth()) {
+            Text(if (phone.isBlank()) "📞 " + t("Numéro du client (toucher pour choisir)", "Customer number (tap to choose)") else "📞 $phone")
+        }
         F(t("Montant payé (vide = tout payé)", "Amount paid (empty = fully paid)"), paid, { paid = it }, true)
     }
+    if (picker) ContactPickerDialog({ n, ph -> if (n.isNotBlank()) cust = n; phone = ph; picker = false }, { picker = false })
 }
 
 // ---------- Stock ----------
 @Composable fun StockScreen() {
     var edit by remember { mutableStateOf<Product?>(null) }
     var add by remember { mutableStateOf(false) }
+    var lock by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Header("Stock", t("+ Produit", "+ Product")) { add = true }
+        Header("Stock", t("+ Produit", "+ Product")) { if (Cfg.active()) add = true else lock = true }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(Store.products, key = { it.id }) { p ->
                 val st = Store.stockOf(p); val low = st <= p.min
@@ -195,6 +203,7 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
             }
         }
     }
+    if (lock) LockDialog { lock = false }
     if (add) ProductDialog(null) { add = false }
     edit?.let { ProductDialog(it) { edit = null } }
 }
@@ -207,9 +216,12 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
     var stock by remember { mutableStateOf(p?.let { Store.stockOf(it).toString() } ?: "") }
     var min by remember { mutableStateOf(p?.min?.toString() ?: "5") }
     var del by remember { mutableStateOf(false) }
+    var lock by remember { mutableStateOf(false) }
     fun ok() {
         val b = buy.num(); val s = sell.num()
         if (name.isBlank() || b == null || s == null) { toast(ctx, t("Nom, prix d'achat et prix de vente requis", "Name, cost and price required")); return }
+        // Après l'essai / la licence : impossible d'ajouter du stock
+        if (!Cfg.active() && (p == null || (stock.toIntOrNull() ?: 0) > Store.stockOf(p))) { lock = true; return }
         val n = (stock.toIntOrNull() ?: 0) + (p?.let { Store.sold(it) } ?: 0)
         Store.saveProduct(Product(p?.id ?: Store.id(), name.trim(), b, s, n, min.toIntOrNull() ?: 0))
         close()
@@ -222,6 +234,7 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
         F(t("Seuil d'alerte (rupture)", "Alert threshold"), min, { min = it }, true)
         if (p != null) TextButton(onClick = { del = true }) { Text(t("Supprimer ce produit", "Delete this product"), color = Red) }
     }
+    if (lock) LockDialog { lock = false }
     if (del && p != null) Confirm(t("Supprimer « ${p.name} » ?", "Delete \"${p.name}\"?"), { Store.deleteProduct(p); close() }, { del = false })
 }
 
@@ -277,7 +290,7 @@ fun remind(ctx: Context, d: Debt, whatsapp: Boolean) {
     Dlg(t("Nouvelle dette", "New debt"), {
         val a = amount.num()
         if (name.isBlank() || a == null || a <= 0) toast(ctx, t("Nom et montant requis", "Name and amount required"))
-        else { Store.saveDebt(Debt(Store.id(), System.currentTimeMillis(), name.trim(), phone.trim(), a, 0.0, note.trim())); close() }
+        else { Store.saveDebt(Debt(Store.id(), System.currentTimeMillis(), name.trim(), phone.trim(), a, 0.0, note.trim())); Store.ensureCustomer(name.trim(), phone.trim()); close() }
     }, close) {
         F(t("Nom du client", "Customer name"), name, { name = it }); F(t("Téléphone (ex: 22890000000)", "Phone (e.g. 22890000000)"), phone, { phone = it })
         F(t("Montant dû", "Amount owed"), amount, { amount = it }, true); F("Note", note, { note = it })

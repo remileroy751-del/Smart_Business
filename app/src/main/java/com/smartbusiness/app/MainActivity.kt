@@ -137,7 +137,7 @@ fun licText(): String {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var sub by remember { mutableStateOf<String?>(null) }
-    BackHandler(tab == 4 && sub != null) { sub = null }
+    BackHandler(tab == 5 && sub != null) { sub = null }
     LaunchedEffect(Unit) {
         while (true) {
             if (Cfg.fg) withContext(Dispatchers.IO) { runCatching { Sync.run(ctx) } }
@@ -145,28 +145,30 @@ fun licText(): String {
         }
     }
     val items = listOf(
-        t("Accueil", "Home") to Icons.Filled.Home, t("Ventes", "Sales") to Icons.Filled.ShoppingCart, "Stock" to Icons.Filled.List,
-        t("Dettes", "Debts") to Icons.Filled.Person, t("Plus", "More") to Icons.Filled.Menu
+        t("Accueil", "Home") to Icons.Filled.Home, t("Ventes", "Sales") to Icons.Filled.ShoppingCart,
+        t("Clients", "Clients") to Icons.Filled.Person, "Stock" to Icons.Filled.List,
+        t("Dettes", "Debts") to Icons.Filled.Warning, t("Plus", "More") to Icons.Filled.Menu
     )
     Scaffold(bottomBar = {
         NavigationBar {
             items.forEachIndexed { i, (n, ic) ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i; sub = null }, icon = { Icon(ic, n) }, label = { Text(n, fontSize = 11.sp) })
+                NavigationBarItem(selected = tab == i, onClick = { tab = i; sub = null }, icon = { Icon(ic, n) }, label = { Text(n, fontSize = 10.sp, maxLines = 1) })
             }
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            if (tab == 4 && sub != null) TextButton(onClick = { sub = null }) { Text(t("← Retour", "← Back")) }
+            if (tab == 5 && sub != null) TextButton(onClick = { sub = null }) { Text(t("← Retour", "← Back")) }
             when (tab) {
                 0 -> Home { tab = it }
                 1 -> SalesScreen()
-                2 -> StockScreen()
-                3 -> DebtsScreen()
+                2 -> ClientsScreen()
+                3 -> StockScreen()
+                4 -> DebtsScreen()
                 else -> when (sub) {
                     null -> More { sub = it }
                     "exp" -> Gate { ExpensesScreen() }
                     "stats" -> Gate { StatsScreen() }
-                    "ai" -> Gate { AiScreen() }
+                    "ai" -> AiScreen()
                     "settings" -> SettingsScreen()
                     else -> BackupScreen()
                 }
@@ -180,7 +182,7 @@ fun licText(): String {
     if (Cfg.active()) content()
     else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("🔒 " + t("Fonction verrouillée", "Locked feature"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(t("Votre essai gratuit de 7 jours est terminé. Vous pouvez toujours enregistrer vos ventes et établir des factures. Pour les dépenses, les statistiques et l'assistant IA, saisissez un code d'activation.", "Your 7-day free trial has ended. You can still record sales and create invoices. To use expenses, statistics and the AI assistant, enter an activation code."))
+        Text(t("Votre essai gratuit ou votre licence a expiré. L'application continue de fonctionner (ventes, factures, clients, dettes...), mais l'ajout de stock, les dépenses et les statistiques demandent un code d'activation.", "Your free trial or license has expired. The app keeps working (sales, invoices, customers, debts...), but adding stock, expenses and statistics require an activation code."))
         ActivationBox()
     }
 }
@@ -251,7 +253,7 @@ fun licText(): String {
         Text(t("Plus", "More"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
         listOf(
             "exp" to "💸 " + t("Dépenses", "Expenses") + lock, "stats" to "📊 " + t("Statistiques", "Statistics") + lock,
-            "ai" to "🤖 " + t("Assistant IA", "AI assistant") + lock, "settings" to "⚙️ " + t("Paramètres", "Settings"),
+            "ai" to "🤖 " + t("Assistant IA", "AI assistant"), "settings" to "⚙️ " + t("Paramètres", "Settings"),
             "backup" to "💾 " + t("Sauvegarde, export & cloud", "Backup, export & cloud")
         ).forEach { (k, n) ->
             Card(onClick = { open(k) }, modifier = Modifier.fillMaxWidth()) { Text(n, Modifier.padding(18.dp), fontSize = 17.sp) }

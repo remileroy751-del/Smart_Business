@@ -114,8 +114,9 @@ let KEYS=[];
 async function boot(){
   const {data:{session}}=await sb.auth.getSession();
   if(!session){show(false);return}
-  const {data:ok}=await sb.rpc('admin_is_admin');
-  if(!ok){await sb.auth.signOut();$('lm').textContent="Ce compte n'est pas administrateur.";show(false);return}
+  const {data:ok,error:e0}=await sb.rpc('admin_is_admin');
+  if(e0){await sb.auth.signOut();$('lm').textContent="Base non configurée : exécutez supabase_setup.sql dans Supabase (SQL Editor). "+e0.message;show(false);return}
+  if(!ok){await sb.auth.signOut();$('lm').textContent="Ce compte n'est pas administrateur (e-mail absent de la table admins).";show(false);return}
   $('who').textContent=session.user.email;show(true);load();
 }
 function show(a){$('login').classList.toggle('hide',a);$('app').classList.toggle('hide',!a);$('out').classList.toggle('hide',!a)}

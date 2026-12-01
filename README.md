@@ -1,6 +1,6 @@
 # Smart Business v2
 
-Application Android (Kotlin + Jetpack Compose) – FR/EN, multi-produits, cloud Supabase, licence SaaS.
+Application Android (Kotlin + Jetpack Compose) – FR/EN, multi-produits, clients, cloud Supabase, licence SaaS.
 
 ## 1. Supabase (une seule fois)
 1. SQL Editor → coller `supabase/setup.sql` → Run.
@@ -9,4 +9,4 @@ Application Android (Kotlin + Jetpack Compose) – FR/EN, multi-produits, cloud 
 
 ## 2. GitHub
 - Poussez tout le projet : l'APK se compile automatiquement (Actions → Artifacts / Releases).
-- Page admin : Settings → Pages → Source = **GitHub Actions**. L'URL sera `https://<compte>.github.io/<depot>/`.
+- Page admin = `index.html` (à la racine). Settings → Pages → Source : **GitHub Actions** (ou « Deploy from a branch » / main / root : les deux fonctionnent).

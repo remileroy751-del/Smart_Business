@@ -38,6 +38,11 @@ data class Sale(override val id: Long, val date: Long, val number: String, val c
 data class Expense(override val id: Long, val date: Long, val label: String, val amount: Double, override val upd: Long = 0, override val del: Boolean = false) : Rec
 data class Debt(override val id: Long, val date: Long, val customer: String, val phone: String, val amount: Double, val paid: Double, val note: String, val saleId: Long = 0, override val upd: Long = 0, override val del: Boolean = false) : Rec { val rest get() = amount - paid }
 
+data class Customer(override val id: Long, val name: String, val phone: String, override val upd: Long = 0, override val del: Boolean = false) : Rec
+
+fun pkey(p: String): String { val d = p.filter { it.isDigit() }; return if (d.length >= 6) d.takeLast(8) else d }
+fun custKey(name: String, phone: String): String = if (pkey(phone).isNotEmpty()) "p" + pkey(phone) else "n" + name.trim().lowercase()
+
 fun money(v: Double): String = String.format(Locale.US, "%,.0f", v).replace(',', ' ') + " FCFA"
 fun dt(t: Long): String = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(t))
 fun String.num(): Double? = replace(',', '.').trim().toDoubleOrNull()
@@ -62,6 +67,9 @@ fun sj(j: JSONObject): Sale {
     else listOf(Item(j.getLong("pid"), j.getString("product"), j.getInt("qty"), j.getDouble("price"), j.getDouble("cost")))
     return Sale(j.getLong("id"), j.getLong("date"), j.optString("number", "OLD-" + (j.getLong("id") % 100000)), j.optString("customer"), j.optString("phone"), items, j.getDouble("paid"), j.optString("by"), j.optLong("upd"), j.optBoolean("del"))
 }
+
+fun Customer.j() = JSONObject().put("id", id).put("name", name).put("phone", phone).put("upd", upd).put("del", del)
+fun cj(j: JSONObject) = Customer(j.getLong("id"), j.getString("name"), j.optString("phone"), j.optLong("upd"), j.optBoolean("del"))
 
 // ---------- Configuration, langue, licence ----------
 object Cfg {
@@ -159,11 +167,13 @@ object Store {
     private val _s = mutableStateListOf<Sale>()
     private val _e = mutableStateListOf<Expense>()
     private val _d = mutableStateListOf<Debt>()
+    private val _c = mutableStateListOf<Customer>()
     private val dirty = HashMap<String, Long>()
     val products: List<Product> get() = _p.filter { !it.del }
     val sales: List<Sale> get() = _s.filter { !it.del }.sortedByDescending { it.date }
     val expenses: List<Expense> get() = _e.filter { !it.del }.sortedByDescending { it.date }
     val debts: List<Debt> get() = _d.filter { !it.del }.sortedByDescending { it.date }
+    val customers: List<Customer> get() = _c.filter { !it.del }.groupBy { custKey(it.name, it.phone) }.map { e -> e.value.minByOrNull { it.id }!! }.sortedBy { it.name.lowercase() }
     var onChange: (() -> Unit)? = null
     private var file: File? = null
     private var lastTick = 0L
@@ -187,6 +197,7 @@ object Store {
         file = File(c.filesDir, "smart_business.json")
         file?.takeIf { it.exists() }?.let { f -> runCatching { load(f.readText()) } }
         lastTick = maxOf(lastTick, _p.maxOfOrNull { it.upd } ?: 0L, _s.maxOfOrNull { it.upd } ?: 0L)
+        backfillCustomers()
     }
 
     @Synchronized fun save() { runCatching { file?.writeText(toJson(true)) } }
@@ -197,7 +208,7 @@ object Store {
             .put("shop", Cfg.shop.value).put("phone", Cfg.phone.value)
         fun <T : Rec> arr(l: List<T>, f: (T) -> JSONObject) = JSONArray().also { a -> l.filter { all || !it.del }.forEach { a.put(f(it)) } }
         o.put("products", arr(_p.toList()) { it.j() }); o.put("sales", arr(_s.toList()) { it.j() })
-        o.put("expenses", arr(_e.toList()) { it.j() }); o.put("debts", arr(_d.toList()) { it.j() })
+        o.put("expenses", arr(_e.toList()) { it.j() }); o.put("debts", arr(_d.toList()) { it.j() }); o.put("customers", arr(_c.toList()) { it.j() })
         if (all) o.put("dirty", JSONObject().also { d -> dirty.forEach { (k, v) -> d.put(k, v) } })
         return o.toString(2)
     }
@@ -211,21 +222,24 @@ object Store {
         var ns = (o.optJSONArray("sales") ?: JSONArray()).objs().map { sj(it) }
         var ne = (o.optJSONArray("expenses") ?: JSONArray()).objs().map { ej(it) }
         var nd = (o.optJSONArray("debts") ?: JSONArray()).objs().map { dj(it) }
+        var nc = (o.optJSONArray("customers") ?: JSONArray()).objs().map { cj(it) }
         if (v < 2) np = np.map { p -> p.copy(stock0 = p.stock0 + ns.sumOf { sl -> sl.items.filter { it.pid == p.id }.sumOf { it.qty } }) }
         if (imported) {
             val t0 = tick()
             val gp = _p.filter { x -> !x.del && np.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
             val gs = _s.filter { x -> !x.del && ns.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
             val ge = _e.filter { x -> !x.del && ne.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
+            val gc = _c.filter { x -> !x.del && nc.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
             val gd = _d.filter { x -> !x.del && nd.none { it.id == x.id } }.map { it.copy(del = true, upd = t0) }
             np = np.map { it.copy(upd = t0, del = false) } + gp
             ns = ns.map { it.copy(upd = t0, del = false) } + gs
             ne = ne.map { it.copy(upd = t0, del = false) } + ge
             nd = nd.map { it.copy(upd = t0, del = false) } + gd
+            nc = nc.map { it.copy(upd = t0, del = false) } + gc
             o.optString("shop").takeIf { it.isNotBlank() }?.let { Cfg.shop.value = it }
             Cfg.phone.value = o.optString("phone", Cfg.phone.value); Cfg.save()
         }
-        _p.clear(); _p.addAll(np); _s.clear(); _s.addAll(ns); _e.clear(); _e.addAll(ne); _d.clear(); _d.addAll(nd)
+        _p.clear(); _p.addAll(np); _s.clear(); _s.addAll(ns); _e.clear(); _e.addAll(ne); _d.clear(); _d.addAll(nd); _c.clear(); _c.addAll(nc)
         dirty.clear()
         if (imported) markAll() else o.optJSONObject("dirty")?.let { d -> d.keys().forEach { k -> dirty[k] = d.getLong(k) } }
         lastTick = maxOf(lastTick, np.maxOfOrNull { it.upd } ?: 0L, ns.maxOfOrNull { it.upd } ?: 0L)
@@ -234,7 +248,7 @@ object Store {
 
     @Synchronized fun markAll() {
         _p.forEach { dirty["p:${it.id}"] = it.upd }; _s.forEach { dirty["s:${it.id}"] = it.upd }
-        _e.forEach { dirty["e:${it.id}"] = it.upd }; _d.forEach { dirty["d:${it.id}"] = it.upd }
+        _e.forEach { dirty["e:${it.id}"] = it.upd }; _d.forEach { dirty["d:${it.id}"] = it.upd }; _c.forEach { dirty["c:${it.id}"] = it.upd }
     }
 
     private fun <T : Rec> put(l: MutableList<T>, n: T, k: String) {
@@ -261,6 +275,7 @@ object Store {
         val now = System.currentTimeMillis()
         val s = Sale(id(), now, nextNumber(now), cust, phone, items, paid, Cfg.who(), tick())
         put(_s, s, "s")
+        touchCustomer(cust, phone)
         if (s.rest > 0.001) put(_d, Debt(id(), now, cust, phone, s.total, paid, t("Facture ", "Invoice ") + s.number, s.id, tick()), "d")
         done(); return s
     }
@@ -271,6 +286,29 @@ object Store {
         done()
     }
 
+    // ----- clients (enregistrés automatiquement à chaque facture) -----
+    private fun touchCustomer(name: String, phone: String) {
+        if (name.isBlank() && phone.isBlank()) return
+        val nm = name.ifBlank { phone }.trim()
+        val key = custKey(nm, phone)
+        val ex = _c.firstOrNull { !it.del && custKey(it.name, it.phone) == key }
+            ?: if (pkey(phone).isNotEmpty()) _c.firstOrNull { !it.del && it.phone.isBlank() && it.name.equals(nm, true) } else null
+        if (ex == null) put(_c, Customer(id(), nm, phone.trim(), tick()), "c")
+        else if ((ex.phone.isBlank() && phone.isNotBlank()) || (ex.name == ex.phone && name.isNotBlank()))
+            put(_c, ex.copy(name = if (name.isNotBlank()) name.trim() else ex.name, phone = if (ex.phone.isBlank()) phone.trim() else ex.phone, upd = tick()), "c")
+    }
+    @Synchronized fun ensureCustomer(name: String, phone: String) { touchCustomer(name, phone); done() }
+    @Synchronized fun saveCustomer(c: Customer) { put(_c, c.copy(upd = tick()), "c"); done() }
+    @Synchronized fun deleteCustomer(c: Customer) { put(_c, c.copy(del = true, upd = tick()), "c"); done() }
+    @Synchronized private fun backfillCustomers() {
+        if (_c.isNotEmpty()) return
+        _s.filter { !it.del }.sortedBy { it.date }.forEach { touchCustomer(it.customer, it.phone) }
+        _d.filter { !it.del }.forEach { touchCustomer(it.customer, it.phone) }
+        if (_c.isNotEmpty()) save()
+    }
+    fun salesOf(c: Customer): List<Sale> = sales.filter { custKey(it.customer.ifBlank { it.phone }, it.phone) == custKey(c.name, c.phone) }
+    fun debtsOf(c: Customer): List<Debt> = debts.filter { custKey(it.customer.ifBlank { it.phone }, it.phone) == custKey(c.name, c.phone) }
+
     // ----- synchronisation -----
     @Synchronized fun pending(): List<JSONObject> {
         fun rec(k: String, r: Rec, d: JSONObject) = JSONObject().put("key", "$k:${r.id}").put("kind", k).put("id", r.id).put("upd", r.upd).put("del", r.del).put("data", d)
@@ -279,6 +317,7 @@ object Store {
         _s.filter { dirty.containsKey("s:${it.id}") }.forEach { out.add(rec("s", it, it.j())) }
         _e.filter { dirty.containsKey("e:${it.id}") }.forEach { out.add(rec("e", it, it.j())) }
         _d.filter { dirty.containsKey("d:${it.id}") }.forEach { out.add(rec("d", it, it.j())) }
+        _c.filter { dirty.containsKey("c:${it.id}") }.forEach { out.add(rec("c", it, it.j())) }
         return out
     }
 
@@ -301,6 +340,7 @@ object Store {
                 "p" -> mergeIn(_p, pj(d), "p")
                 "e" -> mergeIn(_e, ej(d), "e")
                 "d" -> mergeIn(_d, dj(d), "d")
+                "c" -> mergeIn(_c, cj(d), "c")
                 "s" -> { val s = sj(d); if (mergeIn(_s, s, "s") == 1 && !s.del && s.by != Cfg.who()) { n++; tot += s.total } }
             }
             lastTick = maxOf(lastTick, d.optLong("upd"))
