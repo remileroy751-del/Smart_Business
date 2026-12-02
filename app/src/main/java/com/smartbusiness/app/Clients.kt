@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +74,7 @@ object Contacts {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (manual) {
-                    F(t("Numéro (ex: 22890000000)", "Number (e.g. 22890000000)"), num, { num = it.filter { c -> c.isDigit() || c == '+' } }, true)
+                    F(t("Numéro avec indicatif (ex: +22890000000)", "Number with country code (e.g. +22890000000)"), num, { num = it.filter { c -> c.isDigit() || c == '+' } }, kb = KeyboardType.Phone)
                 } else {
                     Button(onClick = { manual = true }, Modifier.fillMaxWidth()) { Text("✏️ " + t("Saisir le numéro", "Enter the number")) }
                     if (!granted) {
@@ -203,10 +204,15 @@ object Contacts {
     var del by remember { mutableStateOf(false) }
     Dlg(if (c == null) t("Nouveau client", "New customer") else t("Modifier le client", "Edit customer"), {
         if (name.isBlank()) toast(ctx, t("Le nom est obligatoire", "Name is required"))
-        else { Store.saveCustomer(Customer(c?.id ?: Store.id(), name.trim(), phone.trim())); close() }
+        else {
+            val nc = Customer(c?.id ?: Store.id(), name.trim(), phone.trim())
+            if (c == null) Store.saveCustomer(nc) else Store.updateCustomer(c, nc)
+            close()
+        }
     }, close) {
         F(t("Nom du client", "Customer name"), name, { name = it })
-        OutlinedButton(onClick = { picker = true }, Modifier.fillMaxWidth()) { Text(if (phone.isBlank()) "📞 " + t("Numéro (toucher pour choisir)", "Number (tap to choose)") else "📞 $phone") }
+        F(t("Téléphone (avec indicatif, ex: +22890000000)", "Phone (with country code, e.g. +22890000000)"), phone, { phone = it.filter { ch -> ch.isDigit() || ch == '+' } }, kb = KeyboardType.Phone)
+        OutlinedButton(onClick = { picker = true }, Modifier.fillMaxWidth()) { Text("📞 " + t("Choisir dans les contacts", "Pick from contacts")) }
         if (c != null) TextButton(onClick = { del = true }) { Text(t("Supprimer ce client", "Delete this customer"), color = Red) }
     }
     if (picker) ContactPickerDialog({ n, p -> if (n.isNotBlank() && name.isBlank()) name = n; phone = p; picker = false }, { picker = false })

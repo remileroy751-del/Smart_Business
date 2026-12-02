@@ -25,7 +25,8 @@ const val DAY = 86_400_000L
 fun t(fr: String, en: String): String = if (Cfg.lang.value == "en") en else fr
 
 interface Rec { val id: Long; val upd: Long; val del: Boolean }
-data class Product(override val id: Long, val name: String, val buy: Double, val sell: Double, val stock0: Int, val min: Int, override val upd: Long = 0, override val del: Boolean = false) : Rec
+data class Lot(val qty: Int, val cost: Double, val date: Long)
+data class Product(override val id: Long, val name: String, val buy: Double, val sell: Double, val stock0: Int, val min: Int, override val upd: Long = 0, override val del: Boolean = false, val lots: List<Lot> = emptyList()) : Rec
 data class Item(val pid: Long, val name: String, val qty: Int, val price: Double, val cost: Double) {
     val total get() = qty * price
     val profit get() = qty * (price - cost)
@@ -43,6 +44,35 @@ data class Customer(override val id: Long, val name: String, val phone: String, 
 fun pkey(p: String): String { val d = p.filter { it.isDigit() }; return if (d.length >= 6) d.takeLast(8) else d }
 fun custKey(name: String, phone: String): String = if (pkey(phone).isNotEmpty()) "p" + pkey(phone) else "n" + name.trim().lowercase()
 
+fun fnum(d: Double): String = if (d == Math.floor(d)) d.toLong().toString() else String.format(Locale.US, "%.2f", d)
+
+/** Coût moyen de `qty` unités prises à partir de la position `from` dans la file des lots (FIFO). */
+fun costOver(lots: List<Lot>, from: Int, qty: Int, fallback: Double): Double {
+    val q = if (qty <= 0) 1 else qty
+    var pos = 0; var need = q; var start = from; var sum = 0.0
+    for (l in lots) {
+        val end = pos + l.qty
+        if (end > start && need > 0) { val take = minOf(end - start, need); sum += take * l.cost; need -= take; start += take }
+        pos = end
+    }
+    if (need > 0) sum += need * (lots.lastOrNull()?.cost ?: fallback)
+    return sum / q
+}
+
+/** Ajuste les lots pour que leur total corresponde au stock (correction manuelle). */
+fun fixLots(l: List<Lot>, total: Int): List<Lot> {
+    var diff = total - l.sumOf { it.qty }
+    if (diff == 0) return l
+    if (l.isEmpty()) return listOf(Lot(total, 0.0, 0))
+    val m = l.toMutableList()
+    if (diff > 0) { m[m.lastIndex] = m.last().copy(qty = m.last().qty + diff); return m }
+    var i = m.lastIndex
+    while (diff < 0 && i >= 0) { val take = minOf(m[i].qty, -diff); m[i] = m[i].copy(qty = m[i].qty - take); diff += take; i-- }
+    return m.filter { it.qty > 0 }.ifEmpty { listOf(Lot(total.coerceAtLeast(0), l.last().cost, l.last().date)) }
+}
+
+fun Product.lotList(): List<Lot> = if (lots.isEmpty()) listOf(Lot(stock0, buy, 0)) else lots
+
 fun money(v: Double): String = String.format(Locale.US, "%,.0f", v).replace(',', ' ') + " FCFA"
 fun dt(t: Long): String = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date(t))
 fun String.num(): Double? = replace(',', '.').trim().toDoubleOrNull()
@@ -54,7 +84,9 @@ fun JSONArray.objs(): List<JSONObject> = (0 until length()).map { getJSONObject(
 
 // ---------- JSON ----------
 fun Product.j() = JSONObject().put("id", id).put("name", name).put("buy", buy).put("sell", sell).put("stock0", stock0).put("min", min).put("upd", upd).put("del", del)
-fun pj(j: JSONObject) = Product(j.getLong("id"), j.getString("name"), j.getDouble("buy"), j.getDouble("sell"), if (j.has("stock0")) j.getInt("stock0") else j.getInt("stock"), j.getInt("min"), j.optLong("upd"), j.optBoolean("del"))
+    .put("lots", JSONArray().also { a -> lots.forEach { a.put(JSONObject().put("q", it.qty).put("c", it.cost).put("d", it.date)) } })
+fun pj(j: JSONObject) = Product(j.getLong("id"), j.getString("name"), j.getDouble("buy"), j.getDouble("sell"), if (j.has("stock0")) j.getInt("stock0") else j.getInt("stock"), j.getInt("min"), j.optLong("upd"), j.optBoolean("del"),
+    (j.optJSONArray("lots")?.objs() ?: emptyList()).map { Lot(it.getInt("q"), it.getDouble("c"), it.optLong("d")) })
 fun Expense.j() = JSONObject().put("id", id).put("date", date).put("label", label).put("amount", amount).put("upd", upd).put("del", del)
 fun ej(j: JSONObject) = Expense(j.getLong("id"), j.getLong("date"), j.getString("label"), j.getDouble("amount"), j.optLong("upd"), j.optBoolean("del"))
 fun Debt.j() = JSONObject().put("id", id).put("date", date).put("customer", customer).put("phone", phone).put("amount", amount).put("paid", paid).put("note", note).put("saleId", saleId).put("upd", upd).put("del", del)
@@ -284,6 +316,37 @@ object Store {
         put(_s, s.copy(del = true, upd = tick()), "s")
         _d.filter { it.saleId == s.id && !it.del }.forEach { put(_d, it.copy(del = true, upd = tick()), "d") }
         done()
+    }
+
+    // ----- valorisation du stock (FIFO / moyenne) -----
+    fun unitCost(p: Product): Double = costOver(p.lotList(), sold(p), 1, p.buy)
+    fun costFor(p: Product, extra: Int, qty: Int): Double = costOver(p.lotList(), sold(p) + extra, qty, p.buy)
+    fun stockValue(p: Product): Double { val r = stockOf(p); return if (r <= 0) 0.0 else costOver(p.lotList(), sold(p), r, p.buy) * r }
+    fun lastEntryCost(p: Product): Double = p.lotList().lastOrNull()?.cost ?: p.buy
+
+    /** Entrée en stock. method : "same" (même prix), "fifo" (nouveau lot) ou "avg" (prix moyen pondéré). */
+    @Synchronized fun addStock(p0: Product, qty: Int, cost: Double, method: String) {
+        val p = _p.firstOrNull { it.id == p0.id } ?: p0
+        val lots = p.lotList(); val now = System.currentTimeMillis()
+        val ns0 = p.stock0 + qty
+        val nl: List<Lot> = when {
+            method == "avg" -> {
+                val st = stockOf(p)
+                val avg = if (st > 0) (stockValue(p) + qty * cost) / (st + qty) else cost
+                listOf(Lot(ns0, avg, now))
+            }
+            lots.last().cost == cost -> lots.dropLast(1) + lots.last().copy(qty = lots.last().qty + qty)
+            else -> lots + Lot(qty, cost, now)
+        }
+        saveProduct(p.copy(stock0 = ns0, lots = nl, buy = costOver(nl, sold(p), 1, cost)))
+    }
+
+    /** Modification d'un client : met aussi à jour ses factures et dettes (nouveau nom / numéro). */
+    @Synchronized fun updateCustomer(old: Customer, nc: Customer) {
+        val ok = custKey(old.name, old.phone)
+        _s.filter { !it.del && custKey(it.customer.ifBlank { it.phone }, it.phone) == ok }.forEach { put(_s, it.copy(customer = nc.name, phone = nc.phone, upd = tick()), "s") }
+        _d.filter { !it.del && custKey(it.customer.ifBlank { it.phone }, it.phone) == ok }.forEach { put(_d, it.copy(customer = nc.name, phone = nc.phone, upd = tick()), "d") }
+        put(_c, nc.copy(upd = tick()), "c"); done()
     }
 
     // ----- clients (enregistrés automatiquement à chaque facture) -----

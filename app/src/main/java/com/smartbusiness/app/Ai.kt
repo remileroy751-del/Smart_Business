@@ -30,7 +30,7 @@ object Ai {
         lines.filter { it.date >= d0 - 29 * DAY }.groupBy { it.i.name }.mapValues { e -> e.value.sumOf { it.i.profit } }.maxByOrNull { it.value }?.let {
             r += t("⭐ Produit le plus rentable (30 j) : « ${it.key} » (${money(it.value)}). Ne le laissez jamais en rupture.", "⭐ Most profitable product (30 d): \"${it.key}\" (${money(it.value)}). Never let it run out.")
         }
-        val thin = products.filter { it.sell > 0 && (it.sell - it.buy) / it.sell < 0.10 }
+        val thin = products.filter { it.sell > 0 && (it.sell - Store.unitCost(it)) / it.sell < 0.10 }
         if (thin.isNotEmpty()) r += t("⚠️ Marge < 10% sur : ${thin.joinToString { it.name }}. Augmentez le prix ou négociez l'achat.", "⚠️ Margin < 10% on: ${thin.joinToString { it.name }}. Raise the price or negotiate the purchase cost.")
         val out = products.filter { Store.stockOf(it) <= 0 }
         if (out.isNotEmpty()) r += t("🚫 En rupture : ${out.joinToString { it.name }}. Chaque jour sans stock est une vente perdue.", "🚫 Out of stock: ${out.joinToString { it.name }}. Every day without stock is a lost sale.")

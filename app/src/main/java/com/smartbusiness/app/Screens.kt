@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -52,10 +54,10 @@ fun toast(c: Context, m: String) = Toast.makeText(c, m, Toast.LENGTH_LONG).show(
     }
 }
 
-@Composable fun F(label: String, v: String, on: (String) -> Unit, numeric: Boolean = false, mod: Modifier = Modifier.fillMaxWidth()) {
+@Composable fun F(label: String, v: String, on: (String) -> Unit, numeric: Boolean = false, mod: Modifier = Modifier.fillMaxWidth(), kb: KeyboardType? = null) {
     OutlinedTextField(
         value = v, onValueChange = on, label = { Text(label) }, singleLine = true, modifier = mod,
-        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text)
+        keyboardOptions = KeyboardOptions(keyboardType = kb ?: if (numeric) KeyboardType.Decimal else KeyboardType.Text)
     )
 }
 
@@ -133,7 +135,7 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
         if (q <= 0 || pr < 0) { toast(ctx, t("Quantité ou prix invalide", "Invalid quantity or price")); return }
         val st = Store.stockOf(p)
         if (cart.filter { it.pid == p.id }.sumOf { it.qty } + q > st) { toast(ctx, t("Stock insuffisant ($st)", "Insufficient stock ($st)")); return }
-        cart.add(Item(p.id, p.name, q, pr, p.buy)); qty = "1"
+        cart.add(Item(p.id, p.name, q, pr, Store.costFor(p, cart.filter { it.pid == p.id }.sumOf { it.qty }, q))); qty = "1"
     }
     fun ok() {
         if (cart.isEmpty()) { toast(ctx, t("Ajoutez au moins un produit", "Add at least one product")); return }
@@ -182,60 +184,190 @@ fun sendSale(ctx: Context, s: Sale, invoice: Boolean, whatsapp: Boolean) {
 }
 
 // ---------- Stock ----------
+private data class PendingAdd(val p: Product, val qty: Int, val cost: Double, val sell: Double)
+
 @Composable fun StockScreen() {
     var edit by remember { mutableStateOf<Product?>(null) }
     var add by remember { mutableStateOf(false) }
     var lock by remember { mutableStateOf(false) }
+    var view by remember { mutableIntStateOf(0) }
+    val all = Store.products
+    val have = all.filter { Store.stockOf(it) > 0 }
+    val list = when (view) {
+        1 -> have.sortedByDescending { Store.stockValue(it) }
+        2 -> have.sortedByDescending { Store.stockOf(it) * it.sell }
+        else -> all
+    }
+    val qtyTot = have.sumOf { Store.stockOf(it) }
+    val costTot = have.sumOf { Store.stockValue(it) }
+    val saleTot = have.sumOf { Store.stockOf(it) * it.sell }
     Column(Modifier.fillMaxSize()) {
         Header("Stock", t("+ Produit", "+ Product")) { if (Cfg.active()) add = true else lock = true }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = view == 0, onClick = { view = 0 }, label = { Text(t("Tous", "All")) })
+            FilterChip(selected = view == 1, onClick = { view = if (view == 1) 0 else 1 }, label = { Text(t("📦 Stock physique & valeur d'achat", "📦 Physical stock & cost value")) })
+            FilterChip(selected = view == 2, onClick = { view = if (view == 2) 0 else 2 }, label = { Text(t("💰 Valeur de vente", "💰 Sale value")) })
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(Store.products, key = { it.id }) { p ->
+            if (view == 1) item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD))) { Column(Modifier.padding(12.dp)) {
+                    Text(t("Stock physique total : $qtyTot unité(s) · ${have.size} produit(s)", "Total physical stock: $qtyTot unit(s) · ${have.size} product(s)"), fontWeight = FontWeight.Bold)
+                    Text(t("Valeur totale à l'achat : ", "Total cost value: ") + money(costTot), fontWeight = FontWeight.Bold, color = Blue)
+                } }
+            }
+            if (view == 2) item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))) { Column(Modifier.padding(12.dp)) {
+                    Text(t("Valeur totale à la vente : ", "Total sale value: ") + money(saleTot), fontWeight = FontWeight.Bold, color = Green)
+                    Text(t("Bénéfice potentiel : ", "Potential profit: ") + money(saleTot - costTot), color = Green)
+                } }
+            }
+            items(list, key = { it.id }) { p ->
                 val st = Store.stockOf(p); val low = st <= p.min
-                Card(onClick = { edit = p }, modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = if (low) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(p.name, fontWeight = FontWeight.Bold)
-                        Text(t("Achat ", "Cost ") + money(p.buy) + " · " + t("Vente ", "Price ") + money(p.sell) + " · " + t("Marge ", "Margin ") + money(p.sell - p.buy))
-                        Text(if (st <= 0) t("⚠ RUPTURE DE STOCK", "⚠ OUT OF STOCK") else "Stock : $st" + if (low) t("  ⚠ stock bas (seuil ${p.min})", "  ⚠ low stock (alert ${p.min})") else "",
-                            color = if (low) Red else Green, fontWeight = FontWeight.Bold)
+                if (view == 0) {
+                    Card(onClick = { edit = p }, modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = if (low) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(p.name, fontWeight = FontWeight.Bold)
+                            val uc = Store.unitCost(p)
+                            Text(t("Achat ", "Cost ") + money(uc) + " · " + t("Vente ", "Price ") + money(p.sell) + " · " + t("Marge ", "Margin ") + money(p.sell - uc))
+                            Text(if (st <= 0) t("⚠ RUPTURE DE STOCK", "⚠ OUT OF STOCK") else "Stock : $st" + if (low) t("  ⚠ stock bas (seuil ${p.min})", "  ⚠ low stock (alert ${p.min})") else "",
+                                color = if (low) Red else Green, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Card(onClick = { edit = p }, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, fontWeight = FontWeight.Bold)
+                                if (view == 1) Text("$st × " + money(Store.stockValue(p) / st), fontSize = 12.sp, color = Color.Gray)
+                                else Text("$st × " + money(p.sell), fontSize = 12.sp, color = Color.Gray)
+                            }
+                            Text(if (view == 1) money(Store.stockValue(p)) else money(st * p.sell), fontWeight = FontWeight.Bold, color = if (view == 1) Blue else Green)
+                        }
                     }
                 }
             }
         }
     }
     if (lock) LockDialog { lock = false }
-    if (add) ProductDialog(null) { add = false }
+    if (add) AddStockDialog(null) { add = false }
     edit?.let { ProductDialog(it) { edit = null } }
 }
 
-@Composable fun ProductDialog(p: Product?, close: () -> Unit) {
+/** « + Produit » : nouveau produit OU augmentation du stock d'un produit existant (FIFO / moyenne pondérée). */
+@Composable fun AddStockDialog(pre: Product?, close: () -> Unit) {
     val ctx = LocalContext.current
-    var name by remember { mutableStateOf(p?.name ?: "") }
-    var buy by remember { mutableStateOf(p?.buy?.toLong()?.toString() ?: "") }
-    var sell by remember { mutableStateOf(p?.sell?.toLong()?.toString() ?: "") }
-    var stock by remember { mutableStateOf(p?.let { Store.stockOf(it).toString() } ?: "") }
-    var min by remember { mutableStateOf(p?.min?.toString() ?: "5") }
+    var existing by remember { mutableStateOf(pre != null) }
+    var sel by remember { mutableStateOf(pre ?: Store.products.firstOrNull()) }
+    var menu by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var buy by remember { mutableStateOf("") }
+    var sell by remember { mutableStateOf("") }
+    var qty by remember { mutableStateOf("") }
+    var min by remember { mutableStateOf("5") }
+    var cost by remember { mutableStateOf(sel?.let { fnum(Store.lastEntryCost(it)) } ?: "") }
+    var sellEx by remember { mutableStateOf(sel?.let { fnum(it.sell) } ?: "") }
+    var choose by remember { mutableStateOf<PendingAdd?>(null) }
+    fun finish(pa: PendingAdd, method: String) {
+        if (abs(pa.sell - pa.p.sell) > 0.001) Store.products.firstOrNull { it.id == pa.p.id }?.let { Store.saveProduct(it.copy(sell = pa.sell)) }
+        Store.addStock(pa.p, pa.qty, pa.cost, method)
+        toast(ctx, t("Stock mis à jour ✅", "Stock updated ✅"))
+        close()
+    }
+    fun ok() {
+        val q = qty.toIntOrNull() ?: 0
+        if (!existing) {
+            val b = buy.num(); val sv = sell.num()
+            if (name.isBlank() || b == null || sv == null || q < 0) { toast(ctx, t("Nom, prix d'entrée, prix de vente et quantité requis", "Name, entry price, selling price and quantity required")); return }
+            Store.saveProduct(Product(Store.id(), name.trim(), b, sv, q, min.toIntOrNull() ?: 0, lots = if (q > 0) listOf(Lot(q, b, System.currentTimeMillis())) else emptyList()))
+            close()
+        } else {
+            val p = sel; val c = cost.num(); val sv = sellEx.num()
+            if (p == null || q <= 0 || c == null || c < 0 || sv == null) { toast(ctx, t("Produit, quantité et prix d'entrée requis", "Product, quantity and entry price required")); return }
+            val pa = PendingAdd(p, q, c, sv)
+            if (abs(c - Store.lastEntryCost(p)) > 0.005) choose = pa else finish(pa, "same")
+        }
+    }
+    Dlg(t("Ajouter au stock", "Add to stock"), { ok() }, close) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !existing, onClick = { existing = false }, label = { Text(t("🆕 Nouveau produit", "🆕 New product")) })
+            FilterChip(selected = existing, onClick = { if (Store.products.isEmpty()) toast(ctx, t("Aucun produit existant", "No existing product")) else existing = true }, label = { Text(t("➕ Produit existant", "➕ Existing product")) })
+        }
+        if (!existing) {
+            F(t("Nom du produit", "Product name"), name, { name = it })
+            F(t("Prix d'entrée en stock (unitaire)", "Entry price (per unit)"), buy, { buy = it }, true)
+            F(t("Prix de vente", "Selling price"), sell, { sell = it }, true)
+            F(t("Quantité reçue", "Quantity received"), qty, { qty = it }, true)
+            F(t("Seuil d'alerte (rupture)", "Alert threshold"), min, { min = it }, true)
+        } else {
+            Box {
+                OutlinedButton(onClick = { menu = true }, Modifier.fillMaxWidth()) { Text(sel?.let { "${it.name} (stock ${Store.stockOf(it)})" } ?: "—") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    Store.products.forEach { x ->
+                        DropdownMenuItem(text = { Text("${x.name} (${Store.stockOf(x)})") }, onClick = { sel = x; cost = fnum(Store.lastEntryCost(x)); sellEx = fnum(x.sell); menu = false })
+                    }
+                }
+            }
+            sel?.let { Text(t("Stock actuel : ${Store.stockOf(it)} · Dernier prix d'entrée : ${money(Store.lastEntryCost(it))}", "Current stock: ${Store.stockOf(it)} · Last entry price: ${money(Store.lastEntryCost(it))}"), fontSize = 12.sp, color = Color.Gray) }
+            F(t("Quantité à ajouter", "Quantity to add"), qty, { qty = it }, true)
+            F(t("Prix d'entrée en stock (unitaire)", "Entry price (per unit)"), cost, { cost = it }, true)
+            F(t("Prix de vente", "Selling price"), sellEx, { sellEx = it }, true)
+            val c = cost.num()
+            if (c != null && sel != null && abs(c - Store.lastEntryCost(sel!!)) > 0.005)
+                Text(t("⚠ Nouveau prix d'entrée : à la validation, choisissez FIFO ou moyenne pondérée.", "⚠ New entry price: on validation, choose FIFO or weighted average."), fontSize = 12.sp, color = Color(0xFFEF6C00))
+        }
+    }
+    choose?.let { pa ->
+        val st = Store.stockOf(pa.p)
+        val avg = if (st > 0) (Store.stockValue(pa.p) + pa.qty * pa.cost) / (st + pa.qty) else pa.cost
+        AlertDialog(onDismissRequest = { choose = null },
+            title = { Text(t("Prix d'entrée modifié", "Entry price changed")) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(t("Ancien prix : ${money(Store.lastEntryCost(pa.p))} → nouveau prix : ${money(pa.cost)}.\nChoisissez le recalcul du prix unitaire :", "Old price: ${money(Store.lastEntryCost(pa.p))} → new price: ${money(pa.cost)}.\nChoose how the unit price is recalculated:"))
+                Button(onClick = { finish(pa, "fifo") }, Modifier.fillMaxWidth()) { Text("FIFO – " + t("premier entré, premier sorti", "first in, first out")) }
+                Text(t("Les unités les plus anciennes sont vendues d'abord, chacune à son propre prix d'entrée. Prix unitaire actuel : ${money(Store.unitCost(pa.p))}.", "The oldest units are sold first, each at its own entry price. Current unit price: ${money(Store.unitCost(pa.p))}."), fontSize = 12.sp, color = Color.Gray)
+                Button(onClick = { finish(pa, "avg") }, Modifier.fillMaxWidth()) { Text(t("Moyenne pondérée", "Weighted average")) }
+                Text(t("Un seul prix unitaire moyen pour tout le stock : ${money(avg)}.", "A single average unit price for the whole stock: ${money(avg)}."), fontSize = 12.sp, color = Color.Gray)
+            } },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { choose = null }) { Text(t("Annuler", "Cancel")) } })
+    }
+}
+
+/** Modification d'un produit existant. */
+@Composable fun ProductDialog(p: Product, close: () -> Unit) {
+    val ctx = LocalContext.current
+    var name by remember { mutableStateOf(p.name) }
+    var buy by remember { mutableStateOf(fnum(Store.unitCost(p))) }
+    var sell by remember { mutableStateOf(fnum(p.sell)) }
+    var stock by remember { mutableStateOf(Store.stockOf(p).toString()) }
+    var min by remember { mutableStateOf(p.min.toString()) }
     var del by remember { mutableStateOf(false) }
     var lock by remember { mutableStateOf(false) }
+    var restock by remember { mutableStateOf(false) }
     fun ok() {
         val b = buy.num(); val s = sell.num()
         if (name.isBlank() || b == null || s == null) { toast(ctx, t("Nom, prix d'achat et prix de vente requis", "Name, cost and price required")); return }
+        val st = stock.toIntOrNull() ?: 0
         // Après l'essai / la licence : impossible d'ajouter du stock
-        if (!Cfg.active() && (p == null || (stock.toIntOrNull() ?: 0) > Store.stockOf(p))) { lock = true; return }
-        val n = (stock.toIntOrNull() ?: 0) + (p?.let { Store.sold(it) } ?: 0)
-        Store.saveProduct(Product(p?.id ?: Store.id(), name.trim(), b, s, n, min.toIntOrNull() ?: 0))
+        if (!Cfg.active() && st > Store.stockOf(p)) { lock = true; return }
+        val n0 = st + Store.sold(p)
+        val lots = if (abs(b - Store.unitCost(p)) > 0.005) listOf(Lot(n0, b, System.currentTimeMillis())) else fixLots(p.lotList(), n0)
+        Store.saveProduct(p.copy(name = name.trim(), buy = b, sell = s, stock0 = n0, min = min.toIntOrNull() ?: 0, lots = lots))
         close()
     }
-    Dlg(if (p == null) t("Nouveau produit", "New product") else t("Modifier le produit", "Edit product"), { ok() }, close) {
+    Dlg(t("Modifier le produit", "Edit product"), { ok() }, close) {
         F(t("Nom du produit", "Product name"), name, { name = it })
-        F(t("Prix d'achat", "Cost price"), buy, { buy = it }, true)
+        F(t("Prix d'achat (unitaire actuel)", "Cost price (current unit)"), buy, { buy = it }, true)
         F(t("Prix de vente", "Selling price"), sell, { sell = it }, true)
         F(t("Quantité en stock", "Quantity in stock"), stock, { stock = it }, true)
         F(t("Seuil d'alerte (rupture)", "Alert threshold"), min, { min = it }, true)
-        if (p != null) TextButton(onClick = { del = true }) { Text(t("Supprimer ce produit", "Delete this product"), color = Red) }
+        OutlinedButton(onClick = { if (Cfg.active()) restock = true else lock = true }, Modifier.fillMaxWidth()) { Text("➕ " + t("Réapprovisionner (nouveau prix d'entrée)", "Restock (new entry price)")) }
+        TextButton(onClick = { del = true }) { Text(t("Supprimer ce produit", "Delete this product"), color = Red) }
     }
+    if (restock) AddStockDialog(p) { restock = false; close() }
     if (lock) LockDialog { lock = false }
-    if (del && p != null) Confirm(t("Supprimer « ${p.name} » ?", "Delete \"${p.name}\"?"), { Store.deleteProduct(p); close() }, { del = false })
+    if (del) Confirm(t("Supprimer « ${p.name} » ?", "Delete \"${p.name}\"?"), { Store.deleteProduct(p); close() }, { del = false })
 }
 
 // ---------- Dettes ----------

@@ -75,7 +75,8 @@ code.k{font-family:ui-monospace,Consolas,monospace;font-size:17px;font-weight:70
     </div>
     <div id="gm" class="msg"></div>
     <div id="gout" class="gen"></div>
-    <div id="gact" class="hide" style="margin-top:10px"><button class="sec" id="cpnew">📋 Copier ces codes</button></div>
+    <div id="gact" class="hide" style="margin-top:10px"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sec" id="cpnew">📋 Copier ces codes</button><button id="dlnew">⬇️ Télécharger en .txt (Bloc-notes)</button></div></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="auto" checked style="width:auto"> Télécharger automatiquement le fichier .txt après la génération</label>
   </div>
 
   <div class="tabs">
@@ -89,6 +90,8 @@ code.k{font-family:ui-monospace,Consolas,monospace;font-size:17px;font-weight:70
         <select id="f"><option value="all">Tous</option><option value="free">Non utilisés</option><option value="used">Utilisés</option></select></div>
       <div><label for="q">Recherche</label><input id="q" placeholder="code, note, boutique…"></div>
       <div style="flex:0"><button class="sec" id="cpfree">📋 Copier les non utilisés</button></div>
+      <div style="flex:0"><button class="sec" id="txtfree">⬇️ .txt non utilisés</button></div>
+      <div style="flex:0"><button class="sec" id="txtall">⬇️ .txt tous</button></div>
       <div style="flex:0"><button class="sec" id="rf">🔄</button></div>
     </div>
     <div class="tw"><table><thead><tr><th>Code</th><th>Statut</th><th>Validité</th><th>Créé le</th><th>Utilisé le</th><th>Boutique</th><th>Note</th><th></th></tr></thead><tbody id="kb"></tbody></table></div>
@@ -162,6 +165,16 @@ $('kb').onclick=async e=>{
 };
 $('cpfree').onclick=async()=>{const t=KEYS.filter(k=>!k.used_at).map(k=>k.key).join('\n');await navigator.clipboard.writeText(t);alert(t?'Codes non utilisés copiés.':'Aucun code disponible.')};
 
+function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+'h'+p(d.getMinutes())}
+// Fichier texte : une clé par ligne, fins de ligne Windows (CRLF) pour le Bloc-notes
+function dl(keys,prefix){
+  if(!keys.length){alert('Aucun code à exporter.');return}
+  const blob=new Blob(['\ufeff'+keys.join('\r\n')+'\r\n'],{type:'text/plain;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=prefix+'_'+stamp()+'.txt';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+$('txtfree').onclick=()=>dl(KEYS.filter(k=>!k.used_at).map(k=>k.key),'cles_non_utilisees');
+$('txtall').onclick=()=>dl(KEYS.map(k=>k.key),'cles_toutes');
 let LAST=[];
 $('gen').onclick=async()=>{
   $('gm').className='msg';$('gm').textContent='Génération…';
@@ -171,7 +184,9 @@ $('gen').onclick=async()=>{
   $('gm').className='msg good';$('gm').textContent=LAST.length+' code(s) créé(s) et enregistré(s) dans Supabase.';
   $('gout').innerHTML=LAST.map(k=>`<code class="k">${esc(k)}</code>`).join('');
   $('gact').classList.remove('hide');load();
+  if($('auto').checked)dl(LAST,'cles_activation');
 };
+$('dlnew').onclick=()=>dl(LAST,'cles_activation');
 $('cpnew').onclick=async()=>{await navigator.clipboard.writeText(LAST.join('\n'));$('cpnew').textContent='✓ Copié'};
 
 function tab(n){$('p1').classList.toggle('hide',n!==1);$('p2').classList.toggle('hide',n!==2);$('t1').classList.toggle('on',n===1);$('t2').classList.toggle('on',n===2)}
